@@ -8,5 +8,11 @@
       "database_name": "nadi-releases",
       "database_id": "13e35cbc-ca80-46d1-9112-25a8d36c695c"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "APKS",
+      "bucket_name": "nadi-apks-daysheet"
+    }
   ]
 }

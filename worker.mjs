@@ -1,24 +1,36 @@
 const origin='https://nadi-web-pa.pages.dev';
 const panel='https://sijagoexcel.daysheet.id';
-const repo='pratamarafiadytio-star/apk';
+
 const headers={'Access-Control-Allow-Origin':panel,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 function json(data,status=200){return Response.json(data,{status,headers})}
-export function parseRelease(r){
- if(r.draft||!/^v\d+\.\d+\.\d+$/.test(r.tag_name))return [];
- const version=r.tag_name.slice(1);
- return r.assets.flatMap(a=>{
-  const m=/^Nadi-(\d+\.\d+\.\d+)-vc([1-9]\d{0,9})\.apk$/.exec(a.name);
-  if(!m||m[1]!==version||+m[2]>2100000000||a.state!=='uploaded'||!/^sha256:[a-f0-9]{64}$/.test(a.digest)||
-   !Number.isSafeInteger(a.size)||a.size<=0||a.size>500000000||
-   a.browser_download_url!=='https://github.com/'+repo+'/releases/download/'+r.tag_name+'/'+a.name)return [];
-  return [{version,build:+m[2],sha256:a.digest.slice(7),size_bytes:a.size,url:a.browser_download_url,
-   changelog:(r.body||'').split(/\r?\n/).map(s=>s.replace(/^[-* ]+/,'').trim().slice(0,250)).filter(Boolean).slice(0,12)}];
- });
+const abis = ['arm64-v8a','armeabi-v7a','x86_64'];
+const keyFor = build => 'candidates/'+String(2100000000-build).padStart(10,'0')+'.json';
+const objectFor = file => 'apk/'+file.sha256+'.apk';
+function validFile(file) {
+ return /^[0-9a-f]{64}$/.test(file?.sha256) && Number.isSafeInteger(file.size_bytes) &&
+   file.size_bytes > 0 && file.size_bytes <= 500000000;
 }
-async function github(){
- const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=30',{headers:{'User-Agent':'Nadi-release-panel',Accept:'application/vnd.github+json'},redirect:'error'});
- if(!res.ok)throw Error('GitHub '+res.status);
- return (await res.json()).flatMap(parseRelease).sort((a,b)=>b.build-a.build);
+async function candidate(bucket,key){
+ const obj=await bucket.get(key);
+ if(!obj || obj.size>16384)return null;
+ const data=await obj.json().catch(()=>null);
+ if(!data || !Number.isInteger(data.build) || data.build<1 || data.build>2100000000 ||
+    keyFor(data.build)!==key || !/^\d+\.\d+\.\d+$/.test(data.version) ||
+    !validFile(data) || !Array.isArray(data.changelog) || data.changelog.length>20 ||
+    !data.changelog.every(line=>typeof line==='string' && line.length<=300) ||
+    !data.variants || !abis.every(abi=>validFile(data.variants[abi])))return null;
+ const {version,build,sha256,size_bytes,changelog}=data;
+ const variants={};
+ for(const abi of abis){
+  const {sha256,size_bytes}=data.variants[abi];
+  variants[abi]={sha256,size_bytes};
+ }
+ return {version,build,sha256,size_bytes,changelog,variants,revision:obj.etag};
+}
+async function catalog(bucket){
+ const page=await bucket.list({prefix:'candidates/',limit:25});
+ const items=await Promise.all(page.objects.map(obj=>candidate(bucket,obj.key)));
+ return items.filter(Boolean).sort((a,b)=>b.build-a.build);
 }
 async function authorized(request){
  const token=request.headers.get('Authorization')||'';
@@ -28,47 +40,71 @@ async function authorized(request){
 }
 async function active(db){
  const row=await db.prepare('SELECT payload FROM releases ORDER BY build DESC LIMIT 1').first();
- return row?JSON.parse(row.payload):null;
+ if(!row)return null;
+ const {url,...info}=JSON.parse(row.payload);
+ return info;
 }
-async function publish(request,db){
+async function publish(request,{DB,APKS}){
  const input=await request.json().catch(()=>null);
- if(!input||!Number.isInteger(input.build))return json({error:'Pilih APK yang valid.'},400);
- const release=(await github()).find(x=>x.build===input.build&&x.sha256===input.sha256);
- if(!release)return json({error:'APK berubah atau tidak ditemukan. Tarik ulang dari GitHub.'},409);
- const saved=await db.prepare('INSERT INTO releases(build,payload) SELECT ?,? WHERE ? > COALESCE((SELECT max(build) FROM releases),0)')
-  .bind(release.build,JSON.stringify({...release,published_at:new Date().toISOString()}),release.build).run();
+ if(!Number.isInteger(input?.build))return json({error:'Pilih APK yang valid.'},400);
+ const release=await candidate(APKS,keyFor(input.build));
+ if(!release || release.sha256!==input.sha256 || release.revision!==input.revision)
+  return json({error:'Kandidat berubah. Tarik ulang dari Cloudflare.'},409);
+ for(const file of [release,...Object.values(release.variants)]){
+  const obj=await APKS.head(objectFor(file));
+  if(obj?.size!==file.size_bytes)return json({error:'APK di R2 belum lengkap. Unggah ulang kandidat.'},409);
+ }
+ const {revision,...data}=release;
+ const saved=await DB.prepare('INSERT INTO releases(build,payload) SELECT ?,? WHERE ? > COALESCE((SELECT max(build) FROM releases),0)')
+  .bind(data.build,JSON.stringify({...data,published_at:new Date().toISOString()}),data.build).run();
  if(saved.meta.changes!==1)return json({error:'Build harus lebih tinggi dari rilis aktif.'},409);
- return json({active:await active(db)});
+ return json({active:await active(DB)});
 }
-async function download(request,db,build){
- const row=await db.prepare('SELECT payload FROM releases WHERE build=?').bind(build).first();
- if(!row)return json({error:'Rilis belum tersedia.'},404);
- const file=JSON.parse(row.payload);
- const res=await fetch(file.url,{redirect:'follow',headers:{'User-Agent':'Nadi-Android'}});
- if(res.status!==200||(res.headers.has('Content-Length')&&Number(res.headers.get('Content-Length'))!==file.size_bytes))return json({error:'APK tidak tersedia di GitHub.'},502);
- return new Response(request.method==='HEAD'?null:res.body,{headers:{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="Nadi-'+file.version+'-vc'+file.build+'.apk"','Cache-Control':'public,max-age=3600,immutable','X-Content-Type-Options':'nosniff'}});
+async function download(request,bucket,release,abi,preview=false){
+ const file=abi?(abis.includes(abi)&&release?.variants?.[abi]):release;
+ if(!file)return json({error:'Rilis belum tersedia.'},404);
+ const head=request.method==='HEAD';
+ const obj=head?await bucket.head(objectFor(file)):await bucket.get(objectFor(file));
+ if(obj?.size!==file.size_bytes)return json({error:'APK belum tersedia di R2.'},502);
+ const filename='Nadi-'+release.version+'-vc'+release.build+(abi?'-'+abi:'')+'.apk';
+ return new Response(head?null:obj.body,{headers:{...headers,
+  'Content-Type':'application/vnd.android.package-archive','Content-Length':String(obj.size),
+  'Content-Disposition':'attachment; filename="'+filename+'"',
+  'Cache-Control':preview?'private, no-store':'public,max-age=3600,immutable'}});
 }
 export default {async fetch(request,env){
  const {pathname:path,searchParams:params,origin:requested}=new URL(request.url);
  const publicOrigin=requested==='https://nadi.daysheet.id'?requested:origin;
  try{
-  if(path==='/api/admin/releases'){
+  const admin=/^\/api\/admin\/releases(?:\/([1-9]\d{0,9}))?$/.exec(path);
+  if(admin){
    if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
    if(!await authorized(request))return json({error:'Masuk kembali di panel Si Jago Excel.'},401);
-   if(request.method==='GET')return json({active:await active(env.DB),items:await github()});
-   if(request.method==='POST')return await publish(request,env.DB);
+   if(admin[1]){
+    if(request.method!=='GET')return json({},405);
+    const item=await candidate(env.APKS,keyFor(+admin[1]));
+    if(!item||item.revision!==params.get('revision'))return json({error:'Tarik ulang kandidat.'},409);
+    return await download(request,env.APKS,item,params.get("abi"),true);
+   }
+   if(request.method==='GET')return json({active:await active(env.DB),items:await catalog(env.APKS)});
+   if(request.method==='POST')return await publish(request,env);
    return json({},405);
   }
   if(path==='/admin'||path==='/admin/')return Response.redirect(panel+'/admin#nadi',302);
   if(!['GET','HEAD'].includes(request.method))return json({},405);
   if(path==='/api/version'||path==='/api/release'){
-   const a=await active(env.DB);
-   if(!a||(params.get('channel')||'stable')!=='stable')return json({available:false});
-   const {url,...info}=a;
-   return json({...info,available:true,channel:'stable',min_supported_build:0,download_url:publicOrigin+'/downloads/stable/'+info.build});
+   const info=await active(env.DB);
+   if(!info||(params.get('channel')||'stable')!=='stable')return json({available:false});
+   const abi=params.get('abi');
+   const variant=abis.includes(abi)&&info.variants?.[abi];
+   return json({...info,...variant,available:true,channel:'stable',min_supported_build:0,
+    download_url:publicOrigin+'/downloads/stable/'+info.build+(variant?'/'+abi:'')});
   }
-  const match=/^\/downloads\/stable\/([1-9]\d{0,9})$/.exec(path);
-  if(match)return await download(request,env.DB,Number(match[1]));
+  const match=/^\/downloads\/stable\/([1-9]\d{0,9})(?:\/([^/]+))?$/.exec(path);
+  if(match){
+   const row=await env.DB.prepare('SELECT payload FROM releases WHERE build=?').bind(+match[1]).first();
+   return await download(request,env.APKS,row&&JSON.parse(row.payload),match[2]);
+  }
   return env.ASSETS.fetch(request);
- }catch(e){return json({error:/^GitHub \d+$/.test(e.message)?e.message+' • Coba tarik lagi nanti.':'Layanan rilis sementara tidak tersedia.'},502)}
+ }catch{return json({error:'Layanan rilis sementara tidak tersedia.'},502)}
 }};
