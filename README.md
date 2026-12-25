@@ -4,7 +4,7 @@
 
 ## Rilis
 
-Masuk ke [Si Jago Excel](https://sijagoexcel.daysheet.id/admin#nadi), pilih Rilis Nadi dan Tarik dari Cloudflare R2. Panel memvalidasi sesi melalui API admin. Unduh APK untuk pengujian. Panel memeriksa SHA-256 sebelum menyimpan berkas. Klik Rilis ke pengguna untuk mengaktifkan kandidat. Katalog membaca 25 manifest terbaru di candidates/ yang dibuat oleh scripts/candidate.ps1 dari proyek Flutter. D1 mencatat rilis aktif dan metadata unduhan lama. Naikkan nomor build dan pertahankan aset lama untuk pengguna yang masih mengunduhnya.
+Masuk ke [Si Jago Excel](https://sijagoexcel.daysheet.id/admin#nadi), pilih Rilis Nadi dan Tarik dari Cloudflare R2. Panel memvalidasi sesi melalui API admin. Unduh APK untuk pengujian. Panel memeriksa SHA-256 sebelum menyimpan berkas. Hanya build tertinggi di R2 yang lebih baru dari rilis aktif yang bisa dirilis. Konfirmasi versi dan nomor build. Server memeriksa kembali kandidat terbaru sebelum menyimpan rilis. Build lama tetap bisa diunduh untuk pengujian. Katalog membaca 25 manifest terbaru di candidates/ yang dibuat oleh scripts/candidate.ps1 dari proyek Flutter. D1 mencatat rilis aktif dan metadata unduhan lama. Naikkan nomor build dan pertahankan aset lama untuk pengguna yang masih mengunduhnya.
 
 ## Deploy Pages dari PowerShell di web_pa
 

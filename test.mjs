@@ -14,7 +14,7 @@ test('staging, authorization, monotonic release and ABI selection',async t=>{
  const DB={prepare(sql){const q=sqlite.prepare(sql);return {first:()=>q.get(),bind:(...args)=>({first:()=>q.get(...args),run:()=>({meta:q.run(...args)})})}}};
  const key='candidates/2099999990.json';
  const files=new Map([[key,{size:400,etag:'rev',json:async()=>release}],['apk/'+sha+'.apk',{size:3,body:'apk'}]]);
- const APKS={list:async()=>({objects:[{key}]}),get:async k=>files.get(k),head:async k=>files.get(k)};
+ const APKS={list:async()=>({objects:[...files].filter(([k])=>k.startsWith('candidates/')).map(([key,file])=>({key,etag:file.etag}))}),get:async k=>files.get(k),head:async k=>files.get(k)};
  t.mock.method(globalThis,'fetch',async (u,opt)=>{
   assert.equal(u,panel+'/api/db/schema');
   assert.equal(opt.redirect,'manual');
@@ -45,6 +45,27 @@ test('staging, authorization, monotonic release and ABI selection',async t=>{
  assert.equal((await publish('wrong')).status,409);
  assert.equal((await (await get('/api/version')).json()).available,false);
  assert.equal((await get('/downloads/stable/10')).status,404);
+ // A later build with the same version must block a stale panel, even before
+ // the first public release and even when the newer manifest is invalid.
+ const newer='candidates/2099999989.json';
+ files.set(newer,{size:400,etag:'rev11',json:async()=>({...release,build:11})});
+ const catalog=await (await get(route,{headers})).json();
+ assert.equal(catalog.latestBuild,11);
+ assert.deepEqual(catalog.items.map(x=>x.build),[11,10]);
+ const stale=await publish();
+ assert.equal(stale.status,409);
+ assert.equal((await stale.json()).code,'STALE_CANDIDATE');
+ assert.equal(await (await get(route+'/10?revision=rev',{headers})).text(),'apk');
+ files.set(newer,{size:400,etag:'bad',json:async()=>null});
+ assert.equal((await (await get(route,{headers})).json()).latestBuild,null);
+ assert.equal((await publish()).status,409);
+ assert.equal((await (await get('/api/version')).json()).available,false);
+ files.delete(newer);
+ const originalHead=APKS.head;
+ APKS.head=async k=>{files.set(key,{...files.get(key),etag:'changed'});return originalHead(k)};
+ assert.equal((await publish()).status,409);
+ APKS.head=originalHead;
+ files.set(key,{...files.get(key),etag:'rev'});
  assert.equal((await publish()).status,200);
  assert.equal((await publish()).status,409);
  for(const abi of ['', 'arm64-v8a','armeabi-v7a','x86_64','bogus','constructor']){

@@ -27,10 +27,17 @@ async function candidate(bucket,key){
  }
  return {version,build,sha256,size_bytes,changelog,variants,revision:obj.etag};
 }
+// Reverse-padded R2 keys put the highest Android versionCode first.
+async function manifests(bucket){
+ const {objects}=await bucket.list({prefix:'candidates/',limit:25});
+ return objects.filter(obj=>/^candidates\/\d{10}\.json$/.test(obj.key))
+  .sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+}
 async function catalog(bucket){
- const page=await bucket.list({prefix:'candidates/',limit:25});
- const items=await Promise.all(page.objects.map(obj=>candidate(bucket,obj.key)));
- return items.filter(Boolean).sort((a,b)=>b.build-a.build);
+ const entries=await manifests(bucket);
+ const items=await Promise.all(entries.map(obj=>candidate(bucket,obj.key)));
+ // Never promote an older APK if the newest manifest is missing or malformed.
+ return {latestBuild:items[0]?.build??null,items:items.filter(Boolean)};
 }
 async function authorized(request){
  const token=request.headers.get('Authorization')||'';
@@ -60,6 +67,10 @@ async function publish(request,{DB,APKS}){
   const obj=await APKS.head(objectFor(file));
   if(obj?.size!==file.size_bytes)return json({error:'APK di R2 belum lengkap. Unggah ulang kandidat.'},409);
  }
+ // Check the current head after the APK checks, just before the monotonic insert.
+ const [latest]=await manifests(APKS);
+ if(latest?.key!==keyFor(release.build)||latest.etag!==release.revision)
+  return json({error:'Kandidat ini bukan yang terbaru. Tarik ulang dari Cloudflare R2.',code:'STALE_CANDIDATE'},409);
  const {revision,...data}=release;
  const saved=await DB.prepare('INSERT INTO releases(build,payload) SELECT ?,? WHERE ? > COALESCE((SELECT max(build) FROM releases),0)')
   .bind(data.build,JSON.stringify({...data,published_at:new Date().toISOString()}),data.build).run();
@@ -96,7 +107,7 @@ export default {async fetch(request,env){
     if(!item||item.revision!==params.get('revision'))return json({error:'Tarik ulang kandidat.'},409);
     return await download(request,env.APKS,item,params.get("abi"),true);
    }
-   if(request.method==='GET')return json({active:await active(env.DB),items:await catalog(env.APKS)});
+   if(request.method==='GET')return json({active:await active(env.DB),...await catalog(env.APKS)});
    if(request.method==='POST')return await publish(request,env);
    return json({},405);
   }
