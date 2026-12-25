@@ -1,24 +1,24 @@
 # Nadi untuk Android
 
-Halaman unduh [Nadi](https://nadi-web-apk.ravenzacreative.workers.dev), metadata dan streaming APK berjalan di Worker nadi-web-apk. D1 hanya menyimpan metadata rilis. Domain nadi.kitakerja.biz.id terpasang tetapi masih mengembalikan 403 pada verifikasi awal. Periksa Security Events zona sebelum memakai domain tersebut.
+[Cloudflare Pages](https://nadi-web-pa.pages.dev/) melayani halaman download, API rilis dan APK. Project nadi-web-pa di akun 09e4c23582ba19ba32f52f11946fed47 menyimpan metadata di D1 nadi-releases. File APK berada di GitHub Releases. Domain utama [nadi.daysheet.id](https://nadi.daysheet.id) sudah aktif sebagai custom domain Pages.
 
-Gunakan Node 24 dan Wrangler 4. Jalankan `node --test test.mjs` dan `npx wrangler deploy` dari web_pa. Tabel dibuat satu kali dengan `npx wrangler d1 execute nadi-release-db --remote --file=schema.sql`.
+## Rilis
 
-Masuk ke [Si Jago Excel](https://sijagoexcel.daysheet.id/admin#nadi), pilih Rilis Nadi dan Tarik dari GitHub. Periksa kandidat, uji APK lalu klik Rilis ke pengguna. API memvalidasi sesi lewat endpoint admin resmi tanpa menyimpan PIN atau token. File diambil dari 30 rilis terbaru [repo APK](https://github.com/pratamarafiadytio-star/apk/releases), termasuk prarilis. Format tag vX.Y.Z dengan file Nadi-X.Y.Z-vcN.apk dan digest GitHub. Draf tidak dibaca. Jangan mengganti aset versi yang sudah tayang. Naikkan nomor build jika ada perbaikan.
+Masuk ke [Si Jago Excel](https://sijagoexcel.daysheet.id/admin#nadi), pilih Rilis Nadi dan Tarik dari GitHub. Uji APK lalu klik Rilis ke pengguna. API memvalidasi sesi lewat endpoint admin resmi tanpa menyimpan PIN atau token. Katalog berisi 30 rilis terbaru [repo APK](https://github.com/pratamarafiadytio-star/apk/releases), termasuk prarilis. Gunakan tag vX.Y.Z dengan file Nadi-X.Y.Z-vcN.apk dan digest GitHub. Naikkan nomor build dan pertahankan aset lama untuk pengguna yang masih mengunduhnya.
 
-
-## Situs Daysheet
-
-Konfigurasi wrangler.daysheet.jsonc hanya menargetkan Worker nadi-web-pa di akun Cloudflare 09e4c23582ba19ba32f52f11946fed47 dan domain nadi.daysheet.id. Worker ini memakai aset lokal dan membaca feed publik Nadi dari Worker lama untuk menjaga kompatibilitas APK 0.8.0. Rilis di panel tetap masuk ke D1 yang sama. Permintaan sesi admin tetap diarahkan ke Si Jago Excel.
-
-Jalankan dari PowerShell di web_pa. Gunakan profil login terpisah agar sesi Wrangler lama tetap tersimpan.
+## Deploy Pages dari PowerShell di web_pa
 
 ```powershell
 $env:XDG_CONFIG_HOME = Join-Path $env:APPDATA 'NadiDaysheet'
-npx.cmd wrangler login
+$env:CLOUDFLARE_ACCOUNT_ID = '09e4c23582ba19ba32f52f11946fed47'
 npx.cmd wrangler whoami
-node --test test.mjs daysheet.test.mjs
-npx.cmd wrangler deploy --config wrangler.daysheet.jsonc --dry-run
+node --test test.mjs
+node build-pages.mjs
+npx.cmd wrangler pages deploy dist --project-name nadi-web-pa --branch main
 ```
 
-Setelah akun dan zona daysheet.id terverifikasi, periksa apakah nama domain sudah dipakai layanan lain. Untuk menerbitkan situs, jalankan `npx.cmd wrangler deploy --config wrangler.daysheet.jsonc`. Verifikasi /api/version dan unduhan APK di kedua alamat. Jalankan deploy terpisah untuk setiap akun apabila aset bersama berubah.
+Gunakan Node 24 dan Wrangler 4. Jika sesi belum tersedia jalankan `npx.cmd wrangler login` setelah memilih profil. build-pages.mjs menyalin aset serta worker.mjs ke dist/_worker.js untuk Pages. Verifikasi /api/version dan SHA-256 APK sesudah deploy.
+
+## Beralih dari 0.8.0
+
+Pasang versi 0.8.1 secara manual di atas versi lama, kemudian buka Nadi. Proses ini mempertahankan data aplikasi dan mengalihkan pemeriksaan versi berikutnya ke nadi.daysheet.id.

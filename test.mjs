@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker,{parseRelease} from './worker.mjs';
-const origin='https://nadi-web-apk.ravenzacreative.workers.dev';
+const origin='https://nadi-web-pa.pages.dev';
 const panel='https://sijagoexcel.daysheet.id';
 const url='https://github.com/pratamarafiadytio-star/apk/releases/download/v0.8.0/Nadi-0.8.0-vc8.apk';
 const sha='a'.repeat(64);
@@ -24,6 +24,9 @@ test('only authenticated publication advances the feed and enables download',asy
  });
  const get=(path,opts={})=>worker.fetch(new Request(origin+path,opts),{DB});
  const route='/api/admin/releases',headers={Authorization:'Bearer test-session-admin'};
+ const preflight=await get(route,{method:'OPTIONS'});
+ assert.equal(preflight.headers.get('access-control-allow-origin'),panel);
+ assert.equal((await get('/admin')).headers.get('location'),panel+'/admin#nadi');
  const publish=(hash=sha)=>get(route,{method:'POST',headers,body:JSON.stringify({build:8,sha256:hash})});
  assert.equal((await get(route)).status,401);
  assert.equal((await get(route,{method:'POST',headers:{Authorization:'Bearer invalid-session'}})).status,401);
@@ -34,6 +37,8 @@ test('only authenticated publication advances the feed and enables download',asy
  assert.equal((await publish()).status,200);
  assert.equal((await publish()).status,409);
  const feed=await (await get('/api/version')).json();
+ const custom=await worker.fetch(new Request('https://nadi.daysheet.id/api/version'),{DB});
+ assert.equal((await custom.json()).download_url,'https://nadi.daysheet.id/downloads/stable/8');
  assert.equal(feed.sha256,sha);
  assert.equal(feed.download_url,origin+'/downloads/stable/8');
  assert.equal(await (await get('/downloads/stable/8')).text(),'apk');

@@ -1,4 +1,4 @@
-const origin='https://nadi-web-apk.ravenzacreative.workers.dev';
+const origin='https://nadi-web-pa.pages.dev';
 const panel='https://sijagoexcel.daysheet.id';
 const repo='pratamarafiadytio-star/apk';
 const headers={'Access-Control-Allow-Origin':panel,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -49,7 +49,8 @@ async function download(request,db,build){
  return new Response(request.method==='HEAD'?null:res.body,{headers:{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="Nadi-'+file.version+'-vc'+file.build+'.apk"','Cache-Control':'public,max-age=3600,immutable','X-Content-Type-Options':'nosniff'}});
 }
 export default {async fetch(request,env){
- const {pathname:path,searchParams:params}=new URL(request.url);
+ const {pathname:path,searchParams:params,origin:requested}=new URL(request.url);
+ const publicOrigin=requested==='https://nadi.daysheet.id'?requested:origin;
  try{
   if(path==='/api/admin/releases'){
    if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
@@ -64,7 +65,7 @@ export default {async fetch(request,env){
    const a=await active(env.DB);
    if(!a||(params.get('channel')||'stable')!=='stable')return json({available:false});
    const {url,...info}=a;
-   return json({...info,available:true,channel:'stable',min_supported_build:0,download_url:origin+'/downloads/stable/'+info.build});
+   return json({...info,available:true,channel:'stable',min_supported_build:0,download_url:publicOrigin+'/downloads/stable/'+info.build});
   }
   const match=/^\/downloads\/stable\/([1-9]\d{0,9})$/.exec(path);
   if(match)return await download(request,env.DB,Number(match[1]));
