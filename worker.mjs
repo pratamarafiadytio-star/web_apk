@@ -35,8 +35,14 @@ async function catalog(bucket){
 async function authorized(request){
  const token=request.headers.get('Authorization')||'';
  if(!/^Bearer [^\s]{12,4096}$/.test(token)||token.startsWith('Bearer offline-'))return false;
- const res=await fetch(panel+'/api/db/schema',{headers:{Authorization:token,'Cache-Control':'no-store'},redirect:'error'});
- return res.status===200 && res.headers.get('content-type')?.includes('application/json') && typeof (await res.json()).sql==='string';
+ const res=await fetch(panel+'/api/db/schema',{headers:{Authorization:token,'Cache-Control':'no-store'},redirect:'manual'});
+ if(res.status===401||res.status===403)return false;
+ if(res.status!==200||!res.headers.get('content-type')?.includes('application/json')){
+  console.warn('Nadi admin session status',res.status);
+  throw Error('Invalid session response');
+ }
+ if(typeof (await res.json())?.sql!=='string')throw Error('Invalid session format');
+ return true;
 }
 async function active(db){
  const row=await db.prepare('SELECT payload FROM releases ORDER BY build DESC LIMIT 1').first();
@@ -79,7 +85,11 @@ export default {async fetch(request,env){
   const admin=/^\/api\/admin\/releases(?:\/([1-9]\d{0,9}))?$/.exec(path);
   if(admin){
    if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
-   if(!await authorized(request))return json({error:'Masuk kembali di panel Si Jago Excel.'},401);
+   try {
+    if(!await authorized(request))return json({error:'Masuk kembali di panel Si Jago Excel.'},401);
+   }catch{
+    return json({error:'Panel belum bisa memeriksa sesi admin. Coba lagi sebentar.',code:'ADMIN_SESSION_UNAVAILABLE'},503);
+   }
    if(admin[1]){
     if(request.method!=='GET')return json({},405);
     const item=await candidate(env.APKS,keyFor(+admin[1]));

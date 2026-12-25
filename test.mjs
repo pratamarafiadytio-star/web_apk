@@ -17,6 +17,10 @@ test('staging, authorization, monotonic release and ABI selection',async t=>{
  const APKS={list:async()=>({objects:[{key}]}),get:async k=>files.get(k),head:async k=>files.get(k)};
  t.mock.method(globalThis,'fetch',async (u,opt)=>{
   assert.equal(u,panel+'/api/db/schema');
+  assert.equal(opt.redirect,'manual');
+  if(opt.headers.Authorization==='Bearer test-unavailable')throw Error('offline');
+  if(opt.headers.Authorization==='Bearer test-redirected')return Response.redirect(origin);
+  if(opt.headers.Authorization==='Bearer test-invalidbody')return Response.json({});
   return opt.headers.Authorization==='Bearer test-session-admin'?Response.json({sql:'schema'}):Response.json({}, {status:401});
  });
  const get=(path,opts={})=>worker.fetch(new Request(origin+path,opts),{DB,APKS});
@@ -24,6 +28,11 @@ test('staging, authorization, monotonic release and ABI selection',async t=>{
  assert.equal((await get(route,{method:'OPTIONS'})).headers.get('access-control-allow-origin'),panel);
  const publish=(revision='rev')=>get(route,{method:'POST',headers,body:JSON.stringify({build:10,sha256:sha,revision})});
  assert.equal((await get(route)).status,401);
+ for(const type of ['unavailable','redirected','invalidbody']){
+  const unavailable=await get(route,{headers:{Authorization:'Bearer test-'+type}});
+  assert.equal(unavailable.status,503);
+  assert.equal((await unavailable.json()).code,'ADMIN_SESSION_UNAVAILABLE');
+ }
  assert.equal((await get(route+'/10?revision=rev')).status,401);
  assert.equal((await get(route,{method:'POST',headers:{Authorization:'Bearer invalid-session'}})).status,401);
  assert.equal((await (await get(route,{headers})).json()).items.length,1);
