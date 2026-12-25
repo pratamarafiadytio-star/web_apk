@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker,{parseRelease} from './worker.mjs';
+const origin='https://nadi-web-apk.ravenzacreative.workers.dev';
+const panel='https://sijagoexcel.daysheet.id';
+const url='https://github.com/pratamarafiadytio-star/apk/releases/download/v0.8.0/Nadi-0.8.0-vc8.apk';
+const sha='a'.repeat(64);
+const release={tag_name:'v0.8.0',assets:[{state:'uploaded',size:3,digest:'sha256:'+sha,name:'Nadi-0.8.0-vc8.apk',browser_download_url:url}]};
+test('only accept matching tag, URL and digest',()=>{
+ assert.equal(parseRelease(release)[0].build,8);
+ for(const patch of [{draft:true},{tag_name:'v0.8.1'},{assets:[{...release.assets[0],digest:null}]},{assets:[{...release.assets[0],browser_download_url:'https://invalid.example'}]}])assert.equal(parseRelease({...release,...patch}).length,0);
+});
+test('only authenticated publication advances the feed and enables download',async t=>{
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec(readFileSync('schema.sql','utf8'));
+ const DB={prepare(sql){const q=sqlite.prepare(sql);return {first:()=>q.get(),bind:(...args)=>({first:()=>q.get(...args),run:()=>({meta:q.run(...args)})})}}};
+ t.mock.method(globalThis,'fetch',async (u,opt)=>{
+  if (u===panel+'/api/db/schema')return opt.headers.Authorization==='Bearer test-session-admin'?Response.json({sql:'schema'}):Response.json({}, {status:401});
+  if (u.startsWith('https://api.github.com/repos/pratamarafiadytio-star/apk/'))return Response.json([release]);
+  if (u===url)return new Response('apk');
+  throw Error('Unexpected host');
+ });
+ const get=(path,opts={})=>worker.fetch(new Request(origin+path,opts),{DB});
+ const route='/api/admin/releases',headers={Authorization:'Bearer test-session-admin'};
+ const publish=(hash=sha)=>get(route,{method:'POST',headers,body:JSON.stringify({build:8,sha256:hash})});
+ assert.equal((await get(route)).status,401);
+ assert.equal((await get(route,{method:'POST',headers:{Authorization:'Bearer invalid-session'}})).status,401);
+ assert.equal((await (await get(route,{headers})).json()).items.length,1);
+ assert.equal((await publish('wrong')).status,409);
+ assert.equal((await (await get('/api/version')).json()).available,false);
+ assert.equal((await get('/downloads/stable/8')).status,404);
+ assert.equal((await publish()).status,200);
+ assert.equal((await publish()).status,409);
+ const feed=await (await get('/api/version')).json();
+ assert.equal(feed.sha256,sha);
+ assert.equal(feed.download_url,origin+'/downloads/stable/8');
+ assert.equal(await (await get('/downloads/stable/8')).text(),'apk');
+ sqlite.close();
+});

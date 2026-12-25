@@ -1,0 +1,30 @@
+{
+  "name": "nadi-web-apk",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "nadi.kitakerja.biz.id",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/downloads/*",
+      "/admin",
+      "/admin/*"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nadi-release-db",
+      "database_id": "70111317-2bfc-441e-9c54-736f2c943978"
+    }
+  ]
+}
